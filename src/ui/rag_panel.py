@@ -112,31 +112,17 @@ except Exception:  # pragma: no cover - safety fallback
 
 
 # ============================================================
-# Simple password gate (APP_PASSWORD from env or secrets)
+# Sign in: each user's email + password (password links by email);
+# the shared APP_PASSWORD still works from the bottom of the sign-in screen.
 # ============================================================
-APP_PASSWORD = os.getenv("APP_PASSWORD") or st.secrets.get("APP_PASSWORD", "")
+from src.ui.login import render_account_menu, require_sign_in  # noqa: E402
 
-if "pw_ok" not in st.session_state:
-    st.session_state["pw_ok"] = False
+try:
+    APP_PASSWORD = os.getenv("APP_PASSWORD") or st.secrets.get("APP_PASSWORD", "")
+except Exception:  # no secrets.toml
+    APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 
-if APP_PASSWORD:
-    if not st.session_state["pw_ok"]:
-        st.image(str(LOGO_PATH), width=220)
-        st.subheader("🔒 Sign in")
-        pwd = st.text_input("Enter application password", type="password")
-        if not pwd:
-            st.stop()
-        if pwd != APP_PASSWORD:
-            st.error("Incorrect password")
-            st.stop()
-        # Correct password
-        st.session_state["pw_ok"] = True
-        st.rerun()
-else:
-    st.info(
-        "No application password set. "
-        "Set APP_PASSWORD in Streamlit secrets or environment for production."
-    )
+require_sign_in(LOGO_PATH, APP_PASSWORD)
 
 
 # ============================================================
@@ -1121,15 +1107,23 @@ with st.container(
     horizontal=True, vertical_alignment="center", horizontal_alignment="distribute"
 ):
     st.image(str(LOGO_PATH), width=170)  # Endometriosis Evidence Gap logo
-    if _CONFIG_VIEW:
-        st.button("← Back", key="config_back", on_click=_close_config)
-    else:
-        st.button(
-            "⚙️",
-            key="config_open",
-            help="Settings: users, mailing list, daily send time and email settings",
-            on_click=_open_config,
-        )
+    with st.container(
+        horizontal=True,
+        vertical_alignment="center",
+        horizontal_alignment="right",
+        width=200,
+        gap="small",
+    ):
+        render_account_menu()
+        if _CONFIG_VIEW:
+            st.button("← Back", key="config_back", on_click=_close_config)
+        else:
+            st.button(
+                "⚙️",
+                key="config_open",
+                help="Settings: users, mailing list, daily send time and email settings",
+                on_click=_open_config,
+            )
 st.markdown(
     "<style>"
     + (

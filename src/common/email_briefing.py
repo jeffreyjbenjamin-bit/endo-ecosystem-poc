@@ -619,8 +619,38 @@ def send_briefing(
         reply_to=cfg.reply_to,
     )
 
+    _smtp_send(cfg, to_addr, msg)
+
+
+def _smtp_send(cfg: SMTPConfig, to_addr: str, msg) -> None:
     with smtplib.SMTP(cfg.host, cfg.port, timeout=30) as server:
         server.ehlo()
         server.starttls()
         server.login(cfg.login, cfg.password)
         server.sendmail(cfg.from_addr, to_addr, msg.as_string())
+
+
+def send_account_email(
+    to_addr: str, subject: str, text: str, html: str, from_name: str = ""
+) -> None:
+    """Send a short account email (password links), plain text + HTML.
+
+    from_name overrides EMAIL_FROM_NAME. Raises on any SMTP failure.
+    """
+    cfg = load_smtp_config()
+    if cfg is None:
+        raise RuntimeError(
+            "EMAIL_SMTP_HOST, EMAIL_FROM, and EMAIL_PASSWORD must be set in .env"
+        )
+    msg = MIMEMultipart("alternative")
+    msg.attach(MIMEText(text, "plain", "utf-8"))
+    msg.attach(MIMEText(html, "html", "utf-8"))
+    msg["Subject"] = subject
+    name = from_name or cfg.from_name
+    msg["From"] = formataddr((name, cfg.from_addr)) if name else cfg.from_addr
+    msg["To"] = to_addr
+    if cfg.reply_to:
+        msg["Reply-To"] = cfg.reply_to
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=cfg.from_addr.rpartition("@")[2] or None)
+    _smtp_send(cfg, to_addr, msg)

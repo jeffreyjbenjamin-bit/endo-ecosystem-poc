@@ -1,12 +1,15 @@
-"""Settings → Users: view, add, edit, deactivate and delete app users."""
+"""Settings → Users: view, add, edit, deactivate and delete app users, and
+email a user a link to set or reset their password."""
 
 from __future__ import annotations
 
+import os
 from collections import Counter
 
 import pandas as pd
 import streamlit as st
 
+from src.common.auth import ADMIN_LINK_HOURS, AuthError, admin_send_link
 from src.common.users import (
     USER_TYPES,
     UserError,
@@ -19,7 +22,17 @@ from src.common.users import (
 )
 
 _EDITOR_KEY = "users_editor"
-_COLS = ["id", "name", "email", "user_type", "active", "source", "created_ts"]
+_COLS = [
+    "id",
+    "name",
+    "email",
+    "user_type",
+    "active",
+    "has_password",
+    "last_login_ts",
+    "source",
+    "created_ts",
+]
 
 
 def _reset_editor() -> None:
@@ -66,8 +79,8 @@ def render_users() -> None:
             f"{counts.get(t, 0)} {t}{'s' if counts.get(t, 0) != 1 else ''}"
             for t in USER_TYPES
         )
-        + ". User types: Admin, Physician, Payer, Patient, Researcher. Sign-in and "
-        "permissions by type are not switched on yet."
+        + ". Each user signs in with their email and password. User types do "
+        "not change what people can see yet."
     )
 
     msg = st.session_state.pop("users_msg", None)
@@ -144,6 +157,8 @@ def render_users() -> None:
             "email",
             "user_type",
             "active",
+            "has_password",
+            "last_login_ts",
             "source",
             "created_ts",
             "delete",
@@ -156,6 +171,17 @@ def render_users() -> None:
             ),
             "active": st.column_config.CheckboxColumn(
                 "Active", help="Inactive users are kept but marked as not current"
+            ),
+            "has_password": st.column_config.CheckboxColumn(
+                "Password set",
+                disabled=True,
+                help="Users without a password create one from a link by email",
+            ),
+            "last_login_ts": st.column_config.DatetimeColumn(
+                "Last sign-in",
+                disabled=True,
+                format="MMM D, YYYY h:mm a",
+                timezone=os.getenv("SEND_TIMEZONE", "").strip() or "America/New_York",
             ),
             "source": st.column_config.TextColumn("Added from", disabled=True),
             "created_ts": st.column_config.DatetimeColumn(
@@ -184,3 +210,53 @@ def render_users() -> None:
         c2.warning(f"{n_del} user(s) will be deleted when you save.")
     elif changed:
         c2.caption("● Unsaved changes")
+
+    _render_password_links(users)
+
+
+def _render_password_links(users) -> None:
+    """Email a user a link to create or reset their password."""
+    from src.ui.login import base_url, current_user
+
+    active = [u for u in users if u["active"]]
+    st.markdown("**🔑 Password reset**")
+    st.caption(
+        "Emails the user a link to create a password (if they don't have one) or "
+        f"reset it. The link works once and expires in {ADMIN_LINK_HOURS} hours. "
+        "Their current password keeps working until they use it."
+    )
+    if not active:
+        st.info("No active users.")
+        return
+    by_id = {u["id"]: u for u in active}
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    uid = c1.selectbox(
+        "User",
+        list(by_id),
+        key="users_pw_user",
+        format_func=lambda i: (
+            f"{by_id[i]['name']} · {by_id[i]['email']} · "
+            + ("password set" if by_id[i]["has_password"] else "no password yet")
+        ),
+    )
+    if c2.button(
+        "📧 Email reset link",
+        key="users_pw_send",
+        type="primary",
+        use_container_width=True,
+    ):
+        url = base_url()
+        me = current_user() or {}
+        if not url:
+            st.error("Can't build the link: set APP_BASE_URL to the app's address.")
+            return
+        try:
+            to = admin_send_link(uid, url, admin_email=me.get("email", ""))
+        except AuthError as exc:
+            st.error(str(exc))
+            return
+        except Exception as exc:
+            st.error(f"The email could not be sent: {exc}")
+            return
+        kind = "reset" if by_id[uid]["has_password"] else "set-up"
+        st.success(f"Sent a password {kind} link to {to}.")

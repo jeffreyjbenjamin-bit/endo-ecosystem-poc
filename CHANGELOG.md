@@ -14,6 +14,15 @@ footer. Keep each version's changes in its own <ul> list. -->
 
 <tr><td>2026-12-05</td><td>
 
+<b>v1.23.2</b>
+<ul>
+<li><b>Sign in with your own account</b>: every user on the Users list signs in with their email and a password.</li>
+<li><b>Set or reset your password</b> on the sign-in screen: users without a password yet, or who forgot it, get an emailed link (works once, expires in 60 minutes) to choose one, and are signed in when they save it. After 5 wrong passwords an account is locked for 15 minutes.</li>
+<li><b>Settings → Users</b>: new <b>Password set</b> and <b>Last sign-in</b> columns, and <b>📧 Email reset link</b> to send a user a link (expires in 24 hours).</li>
+<li><b>👤 menu</b> next to ⚙️ shows who is signed in, with <b>Sign out</b>.</li>
+<li>The shared access password still works, at the bottom of the sign-in screen.</li>
+</ul>
+
 <b>v1.23.1</b>
 <ul>
 <li><b>Send from your own domain</b>: new optional email settings <code>EMAIL_USERNAME</code> (SMTP login when it differs from the sender, as with Azure Communication Services or SendGrid), <code>EMAIL_FROM_NAME</code> (display name in the inbox) and <code>EMAIL_REPLY_TO</code> (where replies go), so briefings and newsletters can come from a no-reply address. Existing Gmail settings keep working unchanged.</li>
