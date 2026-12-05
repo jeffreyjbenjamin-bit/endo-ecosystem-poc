@@ -79,8 +79,8 @@ def render_users() -> None:
             f"{counts.get(t, 0)} {t}{'s' if counts.get(t, 0) != 1 else ''}"
             for t in USER_TYPES
         )
-        + ". Each user signs in with their email and password. User types do "
-        "not change what people can see yet."
+        + ". Each user signs in with their email and password. Admins see "
+        "every feature; other user types see Home and Clinical Trials."
     )
 
     msg = st.session_state.pop("users_msg", None)
@@ -211,7 +211,40 @@ def render_users() -> None:
     elif changed:
         c2.caption("● Unsaved changes")
 
+    _render_view_as(users)
     _render_password_links(users)
+
+
+def _render_view_as(users) -> None:
+    """A 👁 View as button next to each user an Admin can view the site as."""
+    from src.ui.login import can_view_as, start_view_as
+
+    st.markdown("**👁 View the site as a user**")
+    st.caption(
+        "See exactly what a user sees. A bar at the top of every page shows "
+        "who you're viewing as, with a button to stop. Admins aren't listed: "
+        "they see what you see, apart from their own newsletters."
+    )
+    others = [u for u in users if can_view_as(u)]
+    if not others:
+        st.info("No active users who aren't Admins.")
+        return
+    box = st.container(height=320) if len(others) > 7 else st.container()
+    with box:
+        for u in others:
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown(
+                f"{u['name']} · {u['email']} · <small>{u['user_type']}</small>",
+                unsafe_allow_html=True,
+            )
+            c2.button(
+                "👁 View as",
+                key=f"view_as_{u['id']}",
+                on_click=start_view_as,
+                args=(u["id"],),
+                use_container_width=True,
+                help=f"Use the site as {u['name']} sees it",
+            )
 
 
 def _render_password_links(users) -> None:

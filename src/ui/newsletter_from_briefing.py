@@ -394,7 +394,7 @@ ISSUE CONFIG:
 - Title: {title or NEWSLETTER_NAME}
 - Seeded from Intelligence Briefing: {briefing_label}
 - Published: {today}
-{('- Editorial note (follow it, including any requested theme): ' + note) if note else ''}
+{("- Editorial note (follow it, including any requested theme): " + note) if note else ""}
 
 FEATURED ARTICLES:
 {featured_block}
@@ -929,33 +929,138 @@ def _open_newsletter(nid: int) -> None:
     st.query_params.update({_VIEW_PARAM: _EDITOR_VIEW, "id": str(nid)})
 
 
+def _role_note(nl: Dict[str, Any]) -> str:
+    """Short ownership label for a newsletter: yours, shared by, unclaimed."""
+    role = nl.get("role")
+    if role == "shared":
+        return f"👥 shared by {nl.get('owner_email') or 'another Admin'}"
+    if role == "unclaimed":
+        return "⚪ no owner yet"
+    return "👤 yours"
+
+
+@st.dialog("Delete newsletter", width="small")
+def _delete_dialog(deps: Dict[str, Any], nid: int, title: str) -> None:
+    st.markdown(
+        f"Delete **Newsletter #{nid}: {_esc(title)}**? This removes it for you "
+        "and everyone it's shared with, and takes it out of the daily send "
+        "queue. It can't be undone.",
+        unsafe_allow_html=True,
+    )
+    c1, c2 = st.columns(2)
+    if c1.button(
+        "🗑 Delete", type="primary", use_container_width=True, key=_k("del_go_btn")
+    ):
+        try:
+            deps["delete_newsletter"](nid)
+        except PermissionError as exc:
+            st.error(str(exc))
+            return
+        st.session_state["nl_flash"] = f"Newsletter #{nid} deleted."
+        if st.query_params.get("id") == str(nid):
+            _back_to_tab()  # it was open in the editor
+        st.rerun()
+    if c2.button("Cancel", use_container_width=True, key=_k("del_cancel_btn")):
+        st.rerun()
+
+
+@st.dialog("Share newsletter", width="medium")
+def _share_dialog(deps: Dict[str, Any], nid: int, title: str) -> None:
+    people = deps["share_candidates"]()
+    current = deps["newsletter_shares"](nid)
+    st.markdown(
+        f"Choose the Admins who can open and edit **Newsletter #{nid}: "
+        f"{_esc(title)}**. Only you can delete it or change who it's shared with.",
+        unsafe_allow_html=True,
+    )
+    if not people:
+        st.info("There are no other active Admins to share with.")
+        return
+    names = {p["email"]: p["name"] for p in people}
+    # Keep anyone already shared with who is no longer an Admin visible, so
+    # saving doesn't silently drop them without the owner seeing it
+    options = list(names) + [e for e in current if e not in names]
+    picked = st.multiselect(
+        "Shared with",
+        options,
+        default=current,
+        format_func=lambda e: (
+            f"{names[e]} ({e})" if e in names else f"{e} (not an Admin)"
+        ),
+        key=_k(f"share_pick_{nid}"),
+        placeholder="Nobody: only you",
+    )
+    c1, c2 = st.columns(2)
+    if c1.button("Save", type="primary", use_container_width=True, key=_k("share_go")):
+        try:
+            deps["share_newsletter"](nid, [e for e in picked if e in names])
+        except (PermissionError, ValueError) as exc:
+            st.error(str(exc))
+            return
+        st.session_state["nl_flash"] = (
+            f"Newsletter #{nid} is shared with {len([e for e in picked if e in names])} Admin(s)."
+        )
+        st.rerun()
+    if c2.button("Cancel", use_container_width=True, key=_k("share_cancel")):
+        st.rerun()
+
+
+def _claim(deps: Dict[str, Any], nid: int) -> None:
+    try:
+        deps["claim_newsletter"](nid)
+        st.session_state["nl_flash"] = f"Newsletter #{nid} is now yours."
+    except PermissionError as exc:
+        st.session_state["nl_flash"] = str(exc)
+
+
+def _show_flash() -> None:
+    msg = st.session_state.pop("nl_flash", None)
+    if msg:
+        st.toast(msg)
+
+
 def _recent_newsletters_menu(deps: Dict[str, Any]) -> None:
-    """Popover listing recent newsletters, each with an Open button for the editor."""
-    with st.popover("📂 Recent newsletters", use_container_width=True):
-        recent = deps["load_newsletters"](15)
+    """Popover listing your newsletters (yours, shared with you, unclaimed),
+    each with Open, and Delete for the ones you own."""
+    with st.popover("📂 My newsletters", use_container_width=True):
+        recent = deps["load_newsletters"](100)
         if not recent:
             st.caption("No saved newsletters yet.")
             return
+        st.caption(
+            "Yours, those other Admins shared with you, and older ones with no "
+            "owner yet. Open one to share it."
+        )
         pending = deps["get_nl_config"]("pending_newsletter_id", "")
-        for nl in recent:
-            c1, c2 = st.columns([0.78, 0.22], vertical_alignment="center")
-            with c1:
-                when = (nl.get("updated_ts") or nl.get("created_ts") or "")[:10]
-                queued = " · ⏳ queued" if str(nl["id"]) == pending else ""
-                st.markdown(
-                    f"**#{nl['id']} {_esc(nl.get('title') or 'Untitled')}**  \n"
-                    f"<small>{_esc(nl.get('coverage_period') or '')} · "
-                    f"updated {when}{queued}</small>",
-                    unsafe_allow_html=True,
-                )
-            with c2:
-                st.button(
-                    "Open",
-                    key=_k(f"open_nl_{nl['id']}_btn"),
-                    on_click=_open_newsletter,
-                    args=(nl["id"],),
-                    use_container_width=True,
-                )
+        box = st.container(height=440) if len(recent) > 6 else st.container()
+        with box:
+            for nl in recent:
+                c1, c2, c3 = st.columns([0.66, 0.2, 0.14], vertical_alignment="center")
+                with c1:
+                    when = (nl.get("updated_ts") or nl.get("created_ts") or "")[:10]
+                    queued = " · ⏳ queued" if str(nl["id"]) == pending else ""
+                    st.markdown(
+                        f"**#{nl['id']} {_esc(nl.get('title') or 'Untitled')}**  \n"
+                        f"<small>{_esc(nl.get('coverage_period') or '')} · "
+                        f"updated {when}{queued} · {_esc(_role_note(nl))}</small>",
+                        unsafe_allow_html=True,
+                    )
+                with c2:
+                    st.button(
+                        "Open",
+                        key=_k(f"open_nl_{nl['id']}_btn"),
+                        on_click=_open_newsletter,
+                        args=(nl["id"],),
+                        use_container_width=True,
+                    )
+                with c3:
+                    if nl.get("role") == "owner" and st.button(
+                        "🗑",
+                        key=_k(f"del_nl_{nl['id']}_btn"),
+                        help="Delete this newsletter",
+                        use_container_width=True,
+                    ):
+                        _delete_dialog(deps, nl["id"], nl.get("title") or "Untitled")
 
 
 def render_tab(deps: Dict[str, Any]) -> None:
@@ -985,6 +1090,7 @@ def render_tab(deps: Dict[str, Any]) -> None:
     top1, top2, top3, top5, top4 = st.columns(
         [3.0, 1.45, 0.95, 1.1, 0.45], vertical_alignment="bottom"
     )
+    _show_flash()
     with top5:
         _recent_newsletters_menu(deps)
     with top1:
@@ -1921,6 +2027,56 @@ def _toggle_queue(deps: Dict[str, Any], nid: int, md: str, queued: bool) -> None
         deps["set_nl_config"]("pending_newsletter_id", str(nid))
 
 
+def _ownership_bar(deps: Dict[str, Any], nl: Dict[str, Any]) -> None:
+    """Who owns this newsletter and who it's shared with, plus Share / Delete
+    for the owner and Make it mine for unclaimed ones."""
+    nid, title = nl["id"], nl.get("title") or "Untitled"
+    role = nl.get("role")
+    c1, c2, c3 = st.columns([4, 1, 1], vertical_alignment="center")
+    if role == "owner":
+        shares = deps["newsletter_shares"](nid)
+        c1.caption(
+            "👤 You own this newsletter · "
+            + (
+                "shared with " + ", ".join(shares)
+                if shares
+                else "not shared with anyone"
+            )
+        )
+        if c2.button(
+            "👥 Share…", key=_k(f"ed_share_{nid}_btn"), use_container_width=True
+        ):
+            _share_dialog(deps, nid, title)
+        if c3.button(
+            "🗑 Delete…", key=_k(f"ed_del_{nid}_btn"), use_container_width=True
+        ):
+            _delete_dialog(deps, nid, title)
+    elif role == "shared":
+        c1.caption(
+            f"👥 Shared with you by {nl.get('owner_email') or 'another Admin'}. "
+            "You can edit and send it; only the owner can share or delete it."
+        )
+    else:
+        c1.caption(
+            "⚪ This newsletter has no owner yet (it was made before newsletters "
+            "had owners, or its owner is no longer an Admin). Every Admin can see "
+            "it until someone makes it theirs."
+        )
+        c2.button(
+            "Make it mine",
+            key=_k(f"ed_claim_{nid}_btn"),
+            on_click=_claim,
+            args=(deps, nid),
+            use_container_width=True,
+            disabled=not deps.get("can_own", True),
+            help=(
+                None
+                if deps.get("can_own", True)
+                else "Sign in with your own account to own newsletters"
+            ),
+        )
+
+
 def render_editor_page(deps: Dict[str, Any]) -> None:
     preserve_state()
     st.button(
@@ -1935,8 +2091,12 @@ def render_editor_page(deps: Dict[str, Any]) -> None:
         return
     nl = deps["load_newsletter"](nid)
     if not nl:
-        st.error(f"Newsletter #{nid} was not found.")
+        st.error(
+            f"Newsletter #{nid} was not found, or it isn't yours and hasn't been "
+            "shared with you."
+        )
         return
+    _show_flash()
 
     title = nl.get("title") or "Endometriosis News"
     saved_text = nl.get("content_md") or ""
@@ -1954,6 +2114,8 @@ def render_editor_page(deps: Dict[str, Any]) -> None:
         + (" · ⏳ queued for the next daily send" if queued else "")
         + _full_text_note(nl)
     )
+
+    _ownership_bar(deps, nl)
 
     sent = st.session_state.get(_k(f"ed_sent_{nid}"))
     if sent:

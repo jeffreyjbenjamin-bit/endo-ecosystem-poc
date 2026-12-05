@@ -57,6 +57,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import streamlit.components.v1 as _st_components  # noqa: E402
 from src.common.paths import state_path  # noqa: E402
+from src.common import newsletter_access as _nla  # noqa: E402
 
 try:
     from src.common.email_briefing import (
@@ -115,7 +116,12 @@ except Exception:  # pragma: no cover - safety fallback
 # Sign in: each user's email + password (password links by email);
 # the shared APP_PASSWORD still works from the bottom of the sign-in screen.
 # ============================================================
-from src.ui.login import is_admin, render_account_menu, require_sign_in  # noqa: E402
+from src.ui.login import (  # noqa: E402
+    is_admin,
+    render_account_menu,
+    render_view_as_banner,
+    require_sign_in,
+)
 
 try:
     APP_PASSWORD = os.getenv("APP_PASSWORD") or st.secrets.get("APP_PASSWORD", "")
@@ -123,6 +129,7 @@ except Exception:  # no secrets.toml
     APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 
 require_sign_in(LOGO_PATH, APP_PASSWORD)
+render_view_as_banner()  # only while an Admin views the site as another user
 # Admins see every feature; other user types see only Home and Clinical Trials.
 IS_ADMIN = is_admin()
 
@@ -377,8 +384,39 @@ def _ensure_newsletter_db(db_path: str = NEWSLETTER_DB) -> sqlite3.Connection:
         )
     """
     )
+    _nla.ensure_schema(conn)  # owner column + shares table
     conn.commit()
     return conn
+
+
+def _nl_me() -> str:
+    """Email of the person using the app ("" for the shared access password)."""
+    from src.ui.login import current_user
+
+    return ((current_user() or {}).get("email") or "").strip().lower()
+
+
+def _nl_admins() -> set:
+    """Active Admins: a newsletter whose owner isn't one any more is unclaimed."""
+    from src.common.users import list_users
+
+    return {
+        u["email"].strip().lower()
+        for u in list_users()
+        if u["active"] and u["user_type"] == "Admin"
+    }
+
+
+def newsletter_role(nid: int) -> Optional[str]:
+    """owner / shared / unclaimed for newsletters you can open, else None."""
+    _ensure_newsletter_db().close()
+    return _nla.role_for(NEWSLETTER_DB, nid, _nl_me(), _nl_admins())
+
+
+def _require_nl_access(nid: int, owner_only: bool = False) -> None:
+    role = newsletter_role(nid)
+    if role is None or (owner_only and role != _nla.OWNER):
+        raise PermissionError(f"You don't have access to newsletter #{nid}.")
 
 
 def save_newsletter(
@@ -388,8 +426,9 @@ def save_newsletter(
     ts = datetime.now(timezone.utc).isoformat()
     cur = conn.execute(
         """INSERT INTO newsletters
-           (created_ts, updated_ts, title, coverage_period, content_md, sources_json, config_json)
-           VALUES (?,?,?,?,?,?,?)""",
+           (created_ts, updated_ts, title, coverage_period, content_md, sources_json,
+            config_json, owner_email)
+           VALUES (?,?,?,?,?,?,?,?)""",
         (
             ts,
             ts,
@@ -398,6 +437,7 @@ def save_newsletter(
             content_md,
             json.dumps(sources),
             json.dumps(config),
+            _nl_me() or None,  # the Admin who made it owns it
         ),
     )
     conn.commit()
@@ -407,6 +447,7 @@ def save_newsletter(
 
 
 def update_newsletter(nid: int, content_md: str) -> None:
+    _require_nl_access(nid)
     conn = _ensure_newsletter_db()
     ts = datetime.now(timezone.utc).isoformat()
     conn.execute(
@@ -419,6 +460,7 @@ def update_newsletter(nid: int, content_md: str) -> None:
 
 def update_newsletter_sources(nid: int, sources: List[Dict[str, Any]]) -> None:
     """Replace a newsletter's saved source list (e.g. files attached in Ask AI)."""
+    _require_nl_access(nid)
     conn = _ensure_newsletter_db()
     conn.execute(
         "UPDATE newsletters SET sources_json=? WHERE id=?",
@@ -429,13 +471,22 @@ def update_newsletter_sources(nid: int, sources: List[Dict[str, Any]]) -> None:
 
 
 def load_newsletters(limit: int = 20) -> List[Dict[str, Any]]:
+    """Newsletters you can open (yours, shared with you, unclaimed), newest first."""
+    if not Path(NEWSLETTER_DB).exists():
+        return []
+    _ensure_newsletter_db().close()
+    return _nla.list_for(NEWSLETTER_DB, _nl_me(), limit, _nl_admins())
+
+
+def load_latest_newsletter_any() -> List[Dict[str, Any]]:
+    """The newest newsletter whoever owns it (read-only card on Home for
+    users who aren't Admins)."""
     if not Path(NEWSLETTER_DB).exists():
         return []
     conn = sqlite3.connect(NEWSLETTER_DB)
     cur = conn.execute(
         "SELECT id, created_ts, updated_ts, title, coverage_period, content_md "
-        "FROM newsletters ORDER BY id DESC LIMIT ?",
-        (limit,),
+        "FROM newsletters ORDER BY id DESC LIMIT 1"
     )
     cols = [d[0] for d in cur.description]
     rows = [dict(zip(cols, row)) for row in cur.fetchall()]
@@ -444,18 +495,76 @@ def load_newsletters(limit: int = 20) -> List[Dict[str, Any]]:
 
 
 def load_newsletter(nid: int) -> Optional[Dict[str, Any]]:
+    """One newsletter with its "role" and "owner_email", or None if it doesn't
+    exist or you don't have access to it."""
     if not Path(NEWSLETTER_DB).exists():
+        return None
+    role = newsletter_role(nid)
+    if role is None:
         return None
     conn = sqlite3.connect(NEWSLETTER_DB)
     cur = conn.execute(
         "SELECT id, created_ts, updated_ts, title, coverage_period, content_md, "
-        "sources_json, config_json FROM newsletters WHERE id=?",
+        "sources_json, config_json, owner_email FROM newsletters WHERE id=?",
         (nid,),
     )
     row = cur.fetchone()
     cols = [d[0] for d in cur.description]
     conn.close()
-    return dict(zip(cols, row)) if row else None
+    if not row:
+        return None
+    nl = dict(zip(cols, row))
+    nl["role"] = role
+    if role == _nla.UNCLAIMED:
+        nl["owner_email"] = ""
+    return nl
+
+
+def claim_newsletter(nid: int) -> None:
+    """Make an unclaimed newsletter yours."""
+    me = _nl_me()
+    if not me or newsletter_role(nid) != _nla.UNCLAIMED:
+        raise PermissionError("Only unclaimed newsletters can be claimed.")
+    _nla.set_owner(NEWSLETTER_DB, nid, me)
+
+
+def newsletter_shares(nid: int) -> List[str]:
+    _require_nl_access(nid)
+    return _nla.shares_of(NEWSLETTER_DB, nid)
+
+
+def share_newsletter(nid: int, emails: List[str]) -> None:
+    """Set who the newsletter is shared with (owner only; Admins only)."""
+    _require_nl_access(nid, owner_only=True)
+    admins = _nl_admins()
+    bad = [e for e in emails if e.strip().lower() not in admins]
+    if bad:
+        raise ValueError(
+            "Newsletters can only be shared with Admins: " + ", ".join(bad)
+        )
+    _nla.set_shares(NEWSLETTER_DB, nid, emails, _nl_me())
+
+
+def share_candidates() -> List[Dict[str, str]]:
+    """Active Admins other than you, to share a newsletter with."""
+    from src.common.users import list_users
+
+    me = _nl_me()
+    return [
+        {"email": u["email"].strip().lower(), "name": u["name"]}
+        for u in list_users()
+        if u["active"]
+        and u["user_type"] == "Admin"
+        and u["email"].strip().lower() != me
+    ]
+
+
+def delete_newsletter(nid: int) -> None:
+    """Delete a newsletter you own; it also leaves the daily-send queue."""
+    _require_nl_access(nid, owner_only=True)
+    _nla.delete(NEWSLETTER_DB, nid)
+    if get_nl_config("pending_newsletter_id", "") == str(nid):
+        set_nl_config("pending_newsletter_id", "")
 
 
 # ── Mailing list persistence ──────────────────────────────────
@@ -1028,6 +1137,13 @@ def _nb2_deps() -> Dict[str, Any]:
         "update_newsletter_sources": update_newsletter_sources,
         "load_newsletter": load_newsletter,
         "load_newsletters": load_newsletters,
+        "delete_newsletter": delete_newsletter,
+        "claim_newsletter": claim_newsletter,
+        "newsletter_shares": newsletter_shares,
+        "share_newsletter": share_newsletter,
+        "share_candidates": share_candidates,
+        # The shared access password has no account, so it can't own newsletters
+        "can_own": bool(_nl_me()),
         "get_nl_config": get_nl_config,
         "set_nl_config": set_nl_config,
         "load_recipients": load_recipients,
@@ -2403,7 +2519,13 @@ with tab_home:
             {
                 "load_runs": lambda n: _home_runs(_home_db, limit=n),
                 "sources_of": lambda r: _past_run_result(r)["scored"],
-                "load_newsletters": load_newsletters,
+                # Admins see the newest newsletter they can open; other users
+                # see the newest one read-only, as before
+                "load_newsletters": (
+                    load_newsletters
+                    if IS_ADMIN
+                    else (lambda _n: load_latest_newsletter_any())
+                ),
                 # Only Admins can open the newsletter editor
                 "open_newsletter": _home_open_nl if IS_ADMIN else None,
             }

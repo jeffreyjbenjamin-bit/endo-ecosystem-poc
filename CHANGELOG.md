@@ -14,6 +14,15 @@ footer. Keep each version's changes in its own <ul> list. -->
 
 <tr><td>2026-12-05</td><td>
 
+<b>v1.23.4</b>
+<ul>
+<li><b>View as a user</b>: in <b>Settings → Users</b>, Admins can press <b>👁 View as</b> next to any active user who isn't an Admin to use the site exactly as that user sees it. A yellow bar at the top shows who you're viewing as, with <b>Stop viewing as</b> to return to Settings.</li>
+<li><b>Your own newsletters</b>: each newsletter belongs to the Admin who made it. Admins see only their own newsletters and those shared with them, in <b>📂 My newsletters</b> (was Recent newsletters), and in the newsletter lists in Settings.</li>
+<li><b>Share a newsletter</b> with other Admins from the newsletter editor (<b>👥 Share…</b>). They can open, edit and send it; only the owner can share or delete it.</li>
+<li><b>Delete a newsletter</b> you own from the editor (<b>🗑 Delete…</b>) or the 🗑 button in My newsletters. A deleted newsletter also leaves the daily send queue.</li>
+<li>Newsletters made before owners existed have no owner yet. Every Admin sees them until one presses <b>Make it mine</b> in the editor. A newsletter whose owner is no longer an Admin goes back to having no owner.</li>
+</ul>
+
 <b>v1.23.3</b>
 <ul>
 <li><b>What each user can see</b>: Admins see every feature. Other users (Physician, Payer, Patient, Researcher) see only <b>Home</b> and <b>Clinical Trials</b>; Settings (⚙️), Build Intelligence Briefing, Build Newsletter and the newsletter editor are hidden from them.</li>

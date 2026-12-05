@@ -27,32 +27,89 @@ def _sign_in_disabled() -> bool:
     return os.getenv("SIGN_IN_REQUIRED", "1").strip().lower() in ("0", "false", "no")
 
 
-def current_user() -> Optional[dict]:
+VIEW_AS_KEY = "view_as_user"  # dict of the user an Admin is viewing the site as
+
+
+def real_user() -> Optional[dict]:
+    """Who actually signed in (None for the shared access password)."""
     return st.session_state.get(AUTH_USER_KEY)
 
 
-def is_admin() -> bool:
-    """Admins see every feature. The shared access password counts as Admin
-    (it had full access before accounts existed)."""
+def viewing_as() -> Optional[dict]:
+    """The user an Admin is currently viewing the site as, or None."""
+    return st.session_state.get(VIEW_AS_KEY)
+
+
+def current_user() -> Optional[dict]:
+    """The user the app is drawn for: the one being viewed as, else the signer-in."""
+    return viewing_as() or real_user()
+
+
+def _real_is_admin() -> bool:
     if not st.session_state.get(PW_OK_KEY):
         return _sign_in_disabled()  # local development: everything visible
-    user = current_user()
+    user = real_user()
     if user is None:
         return True
     return auth.is_admin_type(user.get("user_type"))
 
 
+def is_admin() -> bool:
+    """Admins see every feature. The shared access password counts as Admin
+    (it had full access before accounts existed). While an Admin views the site
+    as another user, this is that user's answer."""
+    if viewing_as():
+        return auth.is_admin_type(viewing_as().get("user_type"))
+    return _real_is_admin()
+
+
+def can_view_as(user: dict) -> bool:
+    """Admins can view the site as any active user who isn't an Admin. (Viewing
+    as another Admin would open that Admin's private newsletters.)"""
+    return (
+        _real_is_admin()
+        and bool(user.get("active", True))
+        and not auth.is_admin_type(user.get("user_type"))
+    )
+
+
+def start_view_as(user_id: int) -> None:
+    """Admin only: draw the app as this user until Stop viewing as."""
+    target = auth.get_user(user_id)
+    if target is None or not can_view_as(asdict(target)):
+        return
+    st.session_state[VIEW_AS_KEY] = asdict(target)
+    st.session_state["view_as_back_to_settings"] = (
+        st.query_params.get("view") == "config"
+    )
+    st.query_params.pop("view", None)  # land on Home, as they would
+
+
+def stop_view_as() -> None:
+    st.session_state.pop(VIEW_AS_KEY, None)
+    if st.session_state.pop("view_as_back_to_settings", False):
+        st.query_params["view"] = "config"
+
+
 def _refresh_user() -> None:
     """Re-read the signed-in user so changes in Settings (user type, inactive,
     deleted) apply on their next click, not only at their next sign-in."""
-    user = current_user()
-    if not user:
-        return
-    now = auth.get_user(user["id"])
-    if now is None:
-        _sign_out()
-        return
-    st.session_state[AUTH_USER_KEY] = asdict(now)
+    user = real_user()
+    if user:
+        now = auth.get_user(user["id"])
+        if now is None:
+            _sign_out()
+            return
+        st.session_state[AUTH_USER_KEY] = asdict(now)
+    # View as: end it if the Admin no longer is one, or the user is gone,
+    # inactive or now an Admin
+    target = viewing_as()
+    if target:
+        now_t = auth.get_user(target["id"])
+        if now_t is None or not can_view_as(asdict(now_t)):
+            st.session_state.pop(VIEW_AS_KEY, None)
+        else:
+            st.session_state[VIEW_AS_KEY] = asdict(now_t)
 
 
 def base_url() -> str:
@@ -69,6 +126,7 @@ def _sign_in_as(user: auth.SignedInUser) -> None:
 
 
 def _sign_out() -> None:
+    st.session_state.pop(VIEW_AS_KEY, None)
     st.session_state.pop(AUTH_USER_KEY, None)
     st.session_state[PW_OK_KEY] = False
     st.query_params.pop(auth.RESET_PARAM, None)
@@ -223,11 +281,41 @@ def render_account_menu() -> None:
     flash = st.session_state.pop("signin_flash", None)
     if flash:
         st.toast(flash, icon="✅")
-    user = current_user()
+    user = real_user()
     with st.popover("👤", help="Your account"):
+        if viewing_as():
+            v = viewing_as()
+            st.caption(f"Viewing the site as {v['name']} ({v['user_type']}).")
         if user:
             st.markdown(f"**{user['name']}**  \n{user['email']}")
             st.caption(f"User type: {user['user_type']}")
         else:
             st.caption("Signed in with the shared access password.")
         st.button("Sign out", key="account_sign_out", on_click=_sign_out)
+
+
+def render_view_as_banner() -> None:
+    """Bar across the top while an Admin views the site as another user."""
+    v = viewing_as()
+    if not v:
+        return
+    with st.container(
+        key="view_as_bar", horizontal=True, vertical_alignment="center", gap="small"
+    ):
+        st.markdown(
+            f"👁 You're viewing the site as **{v['name']}** ({v['email']}, "
+            f"{v['user_type']}). You see what they see.",
+            width="stretch",
+        )
+        st.button(
+            "Stop viewing as",
+            key="view_as_stop",
+            on_click=stop_view_as,
+            type="primary",
+        )
+    st.markdown(
+        "<style>.st-key-view_as_bar{background:#fff4d6;border:1px solid #f0c36d;"
+        "border-radius:8px;padding:6px 12px;margin-bottom:8px}"
+        ".st-key-view_as_bar p{margin:0}</style>",
+        unsafe_allow_html=True,
+    )
