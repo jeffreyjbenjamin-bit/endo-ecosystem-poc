@@ -219,3 +219,6 @@ __marimo__/
 /data/*.json
 /data/*.log
 azure-app-settings.json
+
+# Build tag written by the deploy workflow
+src/ui/static/build.txt

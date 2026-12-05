@@ -9,3 +9,8 @@ textColor = "#141210"               # ink
 linkColor = "#a8243c"
 borderColor = "#e6dfd0"
 headingFont = "serif"               # pairs with the logo's serif wordmark
+
+[server]
+# Serves src/ui/static/ at /app/static/. The deploy writes build.txt there with
+# the image tag and waits until the live site returns the new tag.
+enableStaticServing = true

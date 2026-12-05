@@ -46,6 +46,9 @@ jobs:
         run: |
           TAG="gh-${GITHUB_SHA::7}"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
+          # Served at /app/static/build.txt, so the wait step can tell when the
+          # new image (not the old one) is answering.
+          echo "$TAG" > src/ui/static/build.txt
           az acr build --registry "$REGISTRY" --image "$IMAGE:$TAG" .
 
       - name: Point web app at the new image
@@ -55,16 +58,23 @@ jobs:
             --container-image-name "$REGISTRY.azurecr.io/$IMAGE:$TAG" \
             --output none
 
-      - name: Wait for the site to come up
+      - name: Wait for the new version to be live
         run: |
-          URL="https://$WEBAPP.azurewebsites.net/_stcore/health"
-          for i in $(seq 1 40); do
-            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$URL" || true)
-            echo "attempt $i: $code"
-            [ "$code" = "200" ] && exit 0
+          # App Service keeps serving the old container while it pulls and
+          # starts the new one, so a plain health check passes too early.
+          # Wait until the site serves this build's tag, then check health.
+          SITE="https://$WEBAPP.azurewebsites.net"
+          for i in $(seq 1 60); do
+            live=$(curl -s --max-time 20 "$SITE/app/static/build.txt?i=$i" | tr -d '[:space:]' || true)
+            health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$SITE/_stcore/health" || true)
+            echo "attempt $i: serving '${live:-none}', health $health"
+            if [ "$live" = "$TAG" ] && [ "$health" = "200" ]; then
+              echo "New version $TAG is live."
+              exit 0
+            fi
             sleep 15
           done
-          echo "Site did not report healthy in time"; exit 1
+          echo "The site did not switch to $TAG within 15 minutes"; exit 1
 
       - name: Summary
         run: |
