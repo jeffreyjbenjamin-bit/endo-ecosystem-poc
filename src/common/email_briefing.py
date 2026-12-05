@@ -4,9 +4,16 @@ email_briefing.py — Send AI/intelligence briefings via SMTP.
 Required .env vars:
     EMAIL_SMTP_HOST      e.g. smtp.gmail.com
     EMAIL_SMTP_PORT      e.g. 587
-    EMAIL_FROM           sender address
-    EMAIL_PASSWORD       SMTP password / app password
-    EMAIL_DEFAULT_TO     (optional) pre-fill recipient
+    EMAIL_FROM           sender address, e.g. noreply@yourdomain.com
+    EMAIL_PASSWORD       SMTP password / app password / API key
+
+Optional:
+    EMAIL_USERNAME       SMTP login, when it differs from EMAIL_FROM (sending
+                         services such as Azure Communication Services or
+                         SendGrid use a separate login); defaults to EMAIL_FROM
+    EMAIL_FROM_NAME      display name shown in the inbox, e.g. Endometriosis News
+    EMAIL_REPLY_TO       where replies go (a monitored inbox for a no-reply sender)
+    EMAIL_DEFAULT_TO     pre-fill recipient
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from dataclasses import dataclass
 from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -61,6 +69,13 @@ class SMTPConfig:
     from_addr: str
     password: str
     default_to: str
+    username: str = ""  # SMTP login; empty means from_addr
+    from_name: str = ""  # display name in the From header
+    reply_to: str = ""
+
+    @property
+    def login(self) -> str:
+        return self.username or self.from_addr
 
 
 def load_smtp_config() -> Optional[SMTPConfig]:
@@ -70,6 +85,9 @@ def load_smtp_config() -> Optional[SMTPConfig]:
     from_addr = os.getenv("EMAIL_FROM", "").strip()
     password = os.getenv("EMAIL_PASSWORD", "").strip()
     default_to = os.getenv("EMAIL_DEFAULT_TO", "").strip()
+    username = os.getenv("EMAIL_USERNAME", "").strip()
+    from_name = os.getenv("EMAIL_FROM_NAME", "").strip()
+    reply_to = os.getenv("EMAIL_REPLY_TO", "").strip()
 
     if not (host and from_addr and password):
         return None
@@ -85,6 +103,9 @@ def load_smtp_config() -> Optional[SMTPConfig]:
         from_addr=from_addr,
         password=password,
         default_to=default_to,
+        username=username,
+        from_name=from_name,
+        reply_to=reply_to,
     )
 
 
@@ -511,8 +532,14 @@ def build_message(
     briefing_md: str,
     new_items: Optional[List[Dict]] = None,
     kind: str = "briefing",
+    from_name: str = "",
+    reply_to: str = "",
 ) -> MIMEMultipart:
-    """multipart/related: (plain + HTML alternatives) + the inline logo image."""
+    """multipart/related: (plain + HTML alternatives) + the inline logo image.
+
+    from_name sets the display name ("Endometriosis News <noreply@...>");
+    reply_to adds a Reply-To header so replies reach a monitored inbox.
+    """
     try:
         logo_bytes: Optional[bytes] = LOGO_PATH.read_bytes()
     except OSError:
@@ -531,8 +558,15 @@ def build_message(
     alt.attach(MIMEText(html, "html", "utf-8"))
     msg = MIMEMultipart("related")
     msg["Subject"] = subject
-    msg["From"] = from_addr
+    msg["From"] = formataddr((from_name, from_addr)) if from_name else from_addr
     msg["To"] = to_addr
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    # Gmail adds these itself; other SMTP services may not, and mail
+    # without them scores worse with spam filters.
+    msg["Date"] = formatdate(localtime=True)
+    domain = from_addr.rpartition("@")[2] or None
+    msg["Message-ID"] = make_msgid(domain=domain)
     msg.attach(alt)
     if logo_bytes:
         img = MIMEImage(logo_bytes, _subtype="png")
@@ -573,11 +607,20 @@ def send_briefing(
         )
 
     msg = build_message(
-        cfg.from_addr, to_addr, subject, title, meta, briefing_md, new_items, kind
+        cfg.from_addr,
+        to_addr,
+        subject,
+        title,
+        meta,
+        briefing_md,
+        new_items,
+        kind,
+        from_name=cfg.from_name,
+        reply_to=cfg.reply_to,
     )
 
     with smtplib.SMTP(cfg.host, cfg.port, timeout=30) as server:
         server.ehlo()
         server.starttls()
-        server.login(cfg.from_addr, cfg.password)
+        server.login(cfg.login, cfg.password)
         server.sendmail(cfg.from_addr, to_addr, msg.as_string())

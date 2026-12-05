@@ -12,6 +12,16 @@ footer. Keep each version's changes in its own <ul> list. -->
 </thead>
 <tbody>
 
+<tr><td>2026-12-05</td><td>
+
+<b>v1.23.1</b>
+<ul>
+<li><b>Send from your own domain</b>: new optional email settings <code>EMAIL_USERNAME</code> (SMTP login when it differs from the sender, as with Azure Communication Services or SendGrid), <code>EMAIL_FROM_NAME</code> (display name in the inbox) and <code>EMAIL_REPLY_TO</code> (where replies go), so briefings and newsletters can come from a no-reply address. Existing Gmail settings keep working unchanged.</li>
+<li>Emails now carry <code>Date</code> and <code>Message-ID</code> headers, which SMTP services other than Gmail may not add.</li>
+</ul>
+
+</td></tr>
+
 <tr><td>2026-11-15</td><td>
 
 <b>v1.23.0</b>
