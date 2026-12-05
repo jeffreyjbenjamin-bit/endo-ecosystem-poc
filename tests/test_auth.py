@@ -198,3 +198,21 @@ def test_email_html_escapes_name(db):
     out = Outbox()
     A.admin_send_link(db["uid"], "https://app.test/", send=out, db_path=db["path"])
     assert "<b>Jane" not in out[0]["html"] and "&lt;b&gt;Jane" in out[0]["html"]
+
+
+def test_get_user_and_admin_rule(db):
+    u = A.get_user(db["uid"], db["path"])
+    assert u.email == "jane@example.com" and u.user_type == "Physician"
+    assert not A.is_admin_type(u.user_type)
+    assert A.is_admin_type("Admin")
+    assert not A.is_admin_type(None)
+    U.update_user(
+        db["uid"], "Jane Smith", "jane@example.com", "Admin", True, db["path"]
+    )
+    assert A.get_user(db["uid"], db["path"]).user_type == "Admin"
+    U.update_user(
+        db["uid"], "Jane Smith", "jane@example.com", "Admin", False, db["path"]
+    )
+    assert A.get_user(db["uid"], db["path"]) is None
+    U.delete_user(db["uid"], db["path"])
+    assert A.get_user(db["uid"], db["path"]) is None

@@ -67,7 +67,7 @@ jobs:
           for i in $(seq 1 60); do
             live=$(curl -s --max-time 20 "$SITE/app/static/build.txt?i=$i" | tr -d '[:space:]' || true)
             health=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 "$SITE/_stcore/health" || true)
-            echo "attempt $i: serving '${live:-none}', health $health"
+            echo "attempt $i: serving '$(echo "${live:-none}" | cut -c1-20)', health $health"
             if [ "$live" = "$TAG" ] && [ "$health" = "200" ]; then
               echo "New version $TAG is live."
               exit 0

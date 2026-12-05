@@ -14,6 +14,14 @@ footer. Keep each version's changes in its own <ul> list. -->
 
 <tr><td>2026-12-05</td><td>
 
+<b>v1.23.3</b>
+<ul>
+<li><b>What each user can see</b>: Admins see every feature. Other users (Physician, Payer, Patient, Researcher) see only <b>Home</b> and <b>Clinical Trials</b>; Settings (⚙️), Build Intelligence Briefing, Build Newsletter and the newsletter editor are hidden from them.</li>
+<li>On Clinical Trials, only Admins see the <b>Newsletter</b> checkboxes. On Home, only Admins see <b>Edit this newsletter</b>.</li>
+<li>Changes to a user's type, or making them inactive, apply on their next click; they don't need to sign in again. The shared access password still has full (Admin) access.</li>
+<li>Deploys now wait until the new version is live before reporting success.</li>
+</ul>
+
 <b>v1.23.2</b>
 <ul>
 <li><b>Sign in with your own account</b>: every user on the Users list signs in with their email and a password.</li>

@@ -23,8 +23,36 @@ AUTH_USER_KEY = "auth_user"  # dict of the signed-in user, or None (shared passw
 PW_OK_KEY = "pw_ok"  # True once signed in either way
 
 
+def _sign_in_disabled() -> bool:
+    return os.getenv("SIGN_IN_REQUIRED", "1").strip().lower() in ("0", "false", "no")
+
+
 def current_user() -> Optional[dict]:
     return st.session_state.get(AUTH_USER_KEY)
+
+
+def is_admin() -> bool:
+    """Admins see every feature. The shared access password counts as Admin
+    (it had full access before accounts existed)."""
+    if not st.session_state.get(PW_OK_KEY):
+        return _sign_in_disabled()  # local development: everything visible
+    user = current_user()
+    if user is None:
+        return True
+    return auth.is_admin_type(user.get("user_type"))
+
+
+def _refresh_user() -> None:
+    """Re-read the signed-in user so changes in Settings (user type, inactive,
+    deleted) apply on their next click, not only at their next sign-in."""
+    user = current_user()
+    if not user:
+        return
+    now = auth.get_user(user["id"])
+    if now is None:
+        _sign_out()
+        return
+    st.session_state[AUTH_USER_KEY] = asdict(now)
 
 
 def base_url() -> str:
@@ -179,8 +207,10 @@ def require_sign_in(logo_path, app_password: str) -> None:
         _render_reset_page(token, logo_path)
         st.stop()
     if st.session_state.get(PW_OK_KEY):
+        _refresh_user()
+    if st.session_state.get(PW_OK_KEY):
         return
-    if os.getenv("SIGN_IN_REQUIRED", "1").strip().lower() in ("0", "false", "no"):
+    if _sign_in_disabled():
         return
     _render_sign_in(logo_path, app_password)
     st.stop()

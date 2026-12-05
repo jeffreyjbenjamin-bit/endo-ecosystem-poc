@@ -144,6 +144,28 @@ def _user(row) -> SignedInUser:
     return SignedInUser(row["id"], row["name"], row["email"], row["user_type"])
 
 
+# ── Who can see what ─────────────────────────────────────────────────────────
+
+ADMIN_TYPE = "Admin"
+
+
+def get_user(user_id: int, db_path: Optional[str] = None) -> Optional[SignedInUser]:
+    """The user as stored now, or None if deleted or inactive."""
+    conn = _connect(db_path)
+    try:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    finally:
+        conn.close()
+    if row is None or not row["active"]:
+        return None
+    return _user(row)
+
+
+def is_admin_type(user_type: Optional[str]) -> bool:
+    """Admins see every feature; other user types see Home and Clinical Trials."""
+    return user_type == ADMIN_TYPE
+
+
 # ── Sign in ──────────────────────────────────────────────────────────────────
 
 BAD_LOGIN = (

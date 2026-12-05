@@ -115,7 +115,7 @@ except Exception:  # pragma: no cover - safety fallback
 # Sign in: each user's email + password (password links by email);
 # the shared APP_PASSWORD still works from the bottom of the sign-in screen.
 # ============================================================
-from src.ui.login import render_account_menu, require_sign_in  # noqa: E402
+from src.ui.login import is_admin, render_account_menu, require_sign_in  # noqa: E402
 
 try:
     APP_PASSWORD = os.getenv("APP_PASSWORD") or st.secrets.get("APP_PASSWORD", "")
@@ -123,6 +123,8 @@ except Exception:  # no secrets.toml
     APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 
 require_sign_in(LOGO_PATH, APP_PASSWORD)
+# Admins see every feature; other user types see only Home and Clinical Trials.
+IS_ADMIN = is_admin()
 
 
 # ============================================================
@@ -1050,7 +1052,7 @@ if changelog_requested():
     render_changelog_page()
     st.stop()
 
-if editor_requested():
+if editor_requested() and IS_ADMIN:
     render_editor_page(_nb2_deps())
     st.stop()
 
@@ -1091,7 +1093,7 @@ def _show_past_run(pr: Dict[str, Any]) -> None:
 # Settings opens from the ⚙️ button in the top banner (?view=config) instead of
 # a tab. The page layout is the same in both views and CSS hides one or the other,
 # so the tabs keep their selections and active tab while Settings is open.
-_CONFIG_VIEW = st.query_params.get("view") == "config"
+_CONFIG_VIEW = IS_ADMIN and st.query_params.get("view") == "config"
 
 
 def _open_config() -> None:
@@ -1117,7 +1119,7 @@ with st.container(
         render_account_menu()
         if _CONFIG_VIEW:
             st.button("← Back", key="config_back", on_click=_close_config)
-        else:
+        elif IS_ADMIN:
             st.button(
                 "⚙️",
                 key="config_open",
@@ -1140,7 +1142,7 @@ TAB_BRIEFING = "🔍 Build Intelligence Briefing"
 TAB_NL_FROM_BRIEF = "🗞️ Build Newsletter from Intel Briefing"
 # RAG Article Presentation and the original Newsletter Builder are hidden (not deleted).
 # Set SHOW_LEGACY_TABS=1 to show them again.
-SHOW_LEGACY_TABS = os.getenv("SHOW_LEGACY_TABS", "0").strip().lower() in (
+SHOW_LEGACY_TABS = IS_ADMIN and os.getenv("SHOW_LEGACY_TABS", "0").strip().lower() in (
     "1",
     "true",
     "yes",
@@ -1148,7 +1150,11 @@ SHOW_LEGACY_TABS = os.getenv("SHOW_LEGACY_TABS", "0").strip().lower() in (
 TAB_HOME = "🏠 Home"
 TAB_TRIALS = "🧪 Clinical Trials"
 # Order: Home, Build Intelligence Briefing, Clinical Trials, Build Newsletter
-_tab_labels = [TAB_HOME, TAB_BRIEFING, TAB_TRIALS, TAB_NL_FROM_BRIEF]
+_tab_labels = (
+    [TAB_HOME, TAB_BRIEFING, TAB_TRIALS, TAB_NL_FROM_BRIEF]
+    if IS_ADMIN
+    else [TAB_HOME, TAB_TRIALS]
+)
 if SHOW_LEGACY_TABS:
     _tab_labels += ["📚 RAG Article Presentation", "📰 Newsletter Builder"]
 with st.container(key="main_tabs"):
@@ -1156,15 +1162,17 @@ with st.container(key="main_tabs"):
         _tab_labels,
         # Returning from the newsletter editing page lands back on its tab
         default=(
-            TAB_NL_FROM_BRIEF if st.session_state.pop("return_to_nb2", False) else None
+            TAB_NL_FROM_BRIEF
+            if st.session_state.pop("return_to_nb2", False) and IS_ADMIN
+            else None
         ),
     )
 tab_nl_config = st.container(key="report_config")
 _tab_by_label = dict(zip(_tab_labels, _tabs))
 tab_home = _tab_by_label[TAB_HOME]
-tab_search = _tab_by_label[TAB_BRIEFING]
+tab_search = _tab_by_label.get(TAB_BRIEFING)
 tab_trials = _tab_by_label[TAB_TRIALS]
-tab_nl_v2 = _tab_by_label[TAB_NL_FROM_BRIEF]
+tab_nl_v2 = _tab_by_label.get(TAB_NL_FROM_BRIEF)
 tab_rag, tab_newsletter = (
     (
         _tab_by_label["📚 RAG Article Presentation"],
@@ -2396,7 +2404,8 @@ with tab_home:
                 "load_runs": lambda n: _home_runs(_home_db, limit=n),
                 "sources_of": lambda r: _past_run_result(r)["scored"],
                 "load_newsletters": load_newsletters,
-                "open_newsletter": _home_open_nl,
+                # Only Admins can open the newsletter editor
+                "open_newsletter": _home_open_nl if IS_ADMIN else None,
             }
         )
     except Exception as _home_exc:
@@ -2409,7 +2418,16 @@ with tab_home:
 with tab_trials:
     from src.ui.clinical_trials_tab import render_tab as _ct_render
 
-    _ct_render(os.getenv("SEND_TIMEZONE", "").strip() or "America/New_York")
+    _ct_render(
+        os.getenv("SEND_TIMEZONE", "").strip() or "America/New_York",
+        can_pick_for_newsletter=IS_ADMIN,
+    )
+
+# Everything below (Settings, Build Intelligence Briefing, Build Newsletter and
+# the legacy tabs) is for Admins only; stop here so none of it is drawn or sent
+# to other users' browsers.
+if not IS_ADMIN:
+    st.stop()
 
 
 # ============================================================

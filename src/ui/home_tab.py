@@ -314,7 +314,7 @@ def _newsletter_dialog(nl: Dict[str, Any], open_editor: Callable) -> None:
     )
     # A button in a dialog reruns only the dialog; rerun the whole app so the
     # page switches to the editor and the dialog closes.
-    if st.button("✏️ Edit this newsletter", key="home_nl_edit"):
+    if open_editor and st.button("✏️ Edit this newsletter", key="home_nl_edit"):
         open_editor(nl["id"])
         st.rerun()
 
@@ -595,7 +595,8 @@ def render_tab(deps: Dict[str, Any]) -> None:
       load_runs(limit) -> saved briefing runs, newest first
       sources_of(run) -> list of source dicts for a run
       load_newsletters(limit) -> newsletters, newest first
-      open_newsletter(nid) -> on_click callback opening the editor
+      open_newsletter(nid) -> on_click callback opening the editor, or None to
+        hide the Edit button (users who aren't Admins)
     """
     from src.pipelines.clinical_trials import load_trials
 

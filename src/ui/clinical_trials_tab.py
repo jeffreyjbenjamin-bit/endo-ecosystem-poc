@@ -93,15 +93,22 @@ def _on_newsletter_toggle(nct_id: str, key: str) -> None:
     set_in_newsletter(nct_id, bool(st.session_state.get(key)))
 
 
-def _grid(trials: list[dict]) -> None:
+def _grid(trials: list[dict], can_pick: bool = True) -> None:
+    # Without the Newsletter checkbox column (users who aren't Admins)
+    widths = _WIDTHS if can_pick else _WIDTHS[1:]
+    names = _COLUMNS if can_pick else _COLUMNS[1:]
     with st.container(key="ct_head"):
-        for col, name in zip(st.columns(_WIDTHS), _COLUMNS):
+        for col, name in zip(st.columns(widths), names):
             col.markdown(name)
     with st.container(key="ct_grid", height=640):
         for t in trials:
+            cols = st.columns(widths, vertical_alignment="top")
+            if not can_pick:
+                for col, html in zip(cols, _cells(t)):
+                    col.markdown(html, unsafe_allow_html=True)
+                continue
             key = f"ct_nl_{t['id']}"
             st.session_state[key] = bool(t.get("in_newsletter"))
-            cols = st.columns(_WIDTHS, vertical_alignment="top")
             cols[0].checkbox(
                 "Include in newsletter",
                 key=key,
@@ -125,8 +132,17 @@ def _refreshed_label(iso: str | None, tz_name: str) -> str:
         return iso
 
 
-def render_tab(tz_name: str = "America/New_York") -> None:
+def render_tab(
+    tz_name: str = "America/New_York", can_pick_for_newsletter: bool = True
+) -> None:
+    """can_pick_for_newsletter: show the Newsletter checkboxes (Admins only)."""
     st.markdown(_CSS, unsafe_allow_html=True)
+    pick_note = (
+        " Tick <b>Newsletter</b> to offer a trial on Build Newsletter from Intel "
+        "Briefing."
+        if can_pick_for_newsletter
+        else ""
+    )
     st.markdown(
         "<div style='font-size:22px;font-weight:700;margin-bottom:4px'>"
         "Clinical Trials</div>"
@@ -134,8 +150,7 @@ def render_tab(tz_name: str = "America/New_York") -> None:
         "Open endometriosis trials (recruiting, not yet recruiting, or enrolling by "
         f"invitation) with at least one site in the United States, from {SOURCE_NAME}. "
         "Updated automatically every day; new trials are added to the next "
-        "Intelligence Briefing. Tick <b>Newsletter</b> to offer a trial on Build "
-        "Newsletter from Intel Briefing.</div>",
+        f"Intelligence Briefing.{pick_note}</div>",
         unsafe_allow_html=True,
     )
 
@@ -179,7 +194,7 @@ def render_tab(tz_name: str = "America/New_York") -> None:
     extra = ""
     if n_new:
         extra += f" · **{n_new}** new in the last {NEW_BADGE_DAYS} days"
-    if n_nl:
+    if n_nl and can_pick_for_newsletter:
         extra += f" · **{n_nl}** marked for the newsletter"
     st.caption(
         f"Showing **{len(shown)}** of {len(trials)} open trials{extra} · last "
@@ -188,4 +203,4 @@ def render_tab(tz_name: str = "America/New_York") -> None:
     if not shown:
         st.info("No trials match the selected filters.")
         return
-    _grid(shown)
+    _grid(shown, can_pick=can_pick_for_newsletter)
