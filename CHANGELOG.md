@@ -14,6 +14,13 @@ footer. Keep each version's changes in its own <ul> list. -->
 
 <tr><td>2026-12-05</td><td>
 
+<b>v1.23.5</b>
+<ul>
+<li><b>Change a user's type</b> from dropdowns in <b>Settings → Users</b>: pick the user, pick the new type, press <b>Change type</b>. It applies straight away. The app won't let you remove the last active Admin (by changing their type, making them inactive or deleting them).</li>
+<li><b>Home → AI trend analysis</b>: the charts now come first, above the week, month and year trends.</li>
+<li><b>Home photos</b>: Key Developments and Recent search results now use free-licence photos (public domain and CC0, from Wikimedia Commons) matched to each article's topic, such as imaging, genetics, medication, surgery or fertility, instead of the publisher's picture. No photo repeats within a section; hover a photo for its credit.</li>
+</ul>
+
 <b>v1.23.4</b>
 <ul>
 <li><b>View as a user</b>: in <b>Settings → Users</b>, Admins can press <b>👁 View as</b> next to any active user who isn't an Admin to use the site exactly as that user sees it. A yellow bar at the top shows who you're viewing as, with <b>Stop viewing as</b> to return to Settings.</li>

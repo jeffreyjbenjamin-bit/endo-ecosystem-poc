@@ -18,6 +18,8 @@ from typing import Any, Callable, Dict, List, Optional
 import streamlit as st
 import streamlit.components.v1 as components
 
+from src.ui.stock_images import pick_images
+
 _CSS = """
 <style>
 .home-sub { font-size:13px; color:#8a8073; margin:-6px 0 14px 0; }
@@ -130,14 +132,22 @@ def recent_results(
     return out[:n]
 
 
-def _result_card(s: Dict[str, Any], image: str) -> str:
+def _img_attrs(image: Dict[str, Any]) -> str:
+    """src, alt and hover credit for a free-licence topic photo."""
+    return (
+        f"src='{escape(str(image['url']), quote=True)}' alt='' loading='lazy' "
+        f"title='Photo: {escape(str(image['credit']), quote=True)}'"
+    )
+
+
+def _result_card(s: Dict[str, Any], image: Optional[Dict[str, Any]]) -> str:
     url = escape(s.get("url") or "", quote=True)
     title = escape(re.sub(r"\s+", " ", s.get("title") or "Untitled"))
     source = escape(s.get("source_name") or "")
     initial = escape((s.get("source_name") or "?")[:1].upper())
     img = (
-        f"<div class='img'><img src='{escape(image, quote=True)}' alt='' loading='lazy' "
-        "referrerpolicy='no-referrer' onerror=\"this.parentNode.textContent='"
+        f"<div class='img'><img {_img_attrs(image)} "
+        "onerror=\"this.parentNode.textContent='"
         f"{initial}'\"></div>"
         if image
         else f"<div class='img'>{initial}</div>"
@@ -255,15 +265,15 @@ def _inline(text: str) -> str:
     return re.sub(r"(?<!\w)\*(.+?)\*(?!\w)", r"<em>\1</em>", html)
 
 
-def _dev_card(d: Dict[str, str], image: str) -> str:
-    """A Key Developments card in the briefing's style, with the article image."""
+def _dev_card(d: Dict[str, str], image: Optional[Dict[str, Any]]) -> str:
+    """A Key Developments card in the briefing's style, with a topic photo."""
     url = escape(d["url"], quote=True)
     img = ""
     if image:
         img = (
             f"<a class='dev-img' href='{url}' target='_blank' rel='noopener'>"
-            f"<img src='{escape(image, quote=True)}' alt='' loading='lazy' "
-            "referrerpolicy='no-referrer' onerror=\"this.closest('.dev-img').remove()\">"
+            f"<img {_img_attrs(image)} "
+            "onerror=\"this.closest('.dev-img').remove()\">"
             "</a>"
         )
     head = (
@@ -317,13 +327,6 @@ def _newsletter_dialog(nl: Dict[str, Any], open_editor: Callable) -> None:
     if open_editor and st.button("✏️ Edit this newsletter", key="home_nl_edit"):
         open_editor(nl["id"])
         st.rerun()
-
-
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def _images(urls: tuple) -> Dict[str, str]:
-    from src.common.page_images import images_for
-
-    return images_for(list(urls))
 
 
 # Reference palette (dataviz skill): categorical slots 1-3 and the blue sequential ramp.
@@ -506,31 +509,6 @@ def _render_trends() -> None:
             )
             return
         windows = data.get("windows") or {}
-        cols = st.columns(3, gap="medium")
-        for col, (key, label, _days) in zip(cols, WINDOWS):
-            w = windows.get(key) or {}
-            n = (data.get("counts") or {}).get(key, 0)
-            top = max([t.get("n_evidence", 0) for t in w.get("trends") or []] + [0])
-            html = [
-                f"<div class='home-h' style='font-size:15px'>{label} "
-                f"<span style='font-weight:400;color:#8a8073;font-size:12px'>"
-                f"· {n} items</span></div>",
-                f"<div class='home-trend-head'>{escape(w.get('headline', ''))}</div>",
-            ]
-            for t in w.get("trends") or []:
-                sig = t.get("signal", "")
-                chip = (
-                    f"<span class='home-chip {escape(sig)}'>{escape(sig)}</span>"
-                    if sig in ("rising", "new", "steady")
-                    else ""
-                )
-                html.append(
-                    f"<div class='home-trend'><b>{escape(t['title'])}</b>{chip}"
-                    f"{_strength_bar(t.get('n_evidence', 0), top)}"
-                    f"<div class='det'>{escape(t.get('detail', ''))}</div></div>"
-                )
-            col.markdown("".join(html), unsafe_allow_html=True)
-
         # ── Charts ──────────────────────────────────────────────
         activity = data.get("activity") or []
         year_trends = [
@@ -577,6 +555,32 @@ def _render_trends() -> None:
                         ),
                         use_container_width=True,
                     )
+
+        # ── Top trends per window, under the charts ─────────────
+        cols = st.columns(3, gap="medium")
+        for col, (key, label, _days) in zip(cols, WINDOWS):
+            w = windows.get(key) or {}
+            n = (data.get("counts") or {}).get(key, 0)
+            top = max([t.get("n_evidence", 0) for t in w.get("trends") or []] + [0])
+            html = [
+                f"<div class='home-h' style='font-size:15px'>{label} "
+                f"<span style='font-weight:400;color:#8a8073;font-size:12px'>"
+                f"· {n} items</span></div>",
+                f"<div class='home-trend-head'>{escape(w.get('headline', ''))}</div>",
+            ]
+            for t in w.get("trends") or []:
+                sig = t.get("signal", "")
+                chip = (
+                    f"<span class='home-chip {escape(sig)}'>{escape(sig)}</span>"
+                    if sig in ("rising", "new", "steady")
+                    else ""
+                )
+                html.append(
+                    f"<div class='home-trend'><b>{escape(t['title'])}</b>{chip}"
+                    f"{_strength_bar(t.get('n_evidence', 0), top)}"
+                    f"<div class='det'>{escape(t.get('detail', ''))}</div></div>"
+                )
+            col.markdown("".join(html), unsafe_allow_html=True)
 
         model = data.get("model", "")
         st.caption(
@@ -641,17 +645,11 @@ def render_tab(deps: Dict[str, Any]) -> None:
                 st.markdown(
                     "<div class='home-h'>Key Developments</div>", unsafe_allow_html=True
                 )
-                known = {
-                    s.get("url"): s.get("image")
-                    for s in deps["sources_of"](latest)
-                    if s.get("image")
-                }
-                need = tuple(
-                    d["url"] for d in devs if d["url"] and d["url"] not in known
+                photos = pick_images(
+                    [{"headline": d["headline"], "body": d["body"]} for d in devs]
                 )
-                imgs = {**(_images(need) if need else {}), **known}
                 st.markdown(
-                    "".join(_dev_card(d, imgs.get(d["url"], "")) for d in devs),
+                    "".join(_dev_card(d, ph) for d, ph in zip(devs, photos)),
                     unsafe_allow_html=True,
                 )
 
@@ -733,10 +731,23 @@ def render_tab(deps: Dict[str, Any]) -> None:
             "<div class='home-h' style='margin-top:10px'>Recent search results</div>",
             unsafe_allow_html=True,
         )
-        need = tuple(s["url"] for s in results if not s.get("image"))
-        imgs = _images(need) if need else {}
+        photos = pick_images(
+            [
+                {"headline": s.get("title", ""), "body": s.get("snippet", "")}
+                for s in results
+            ]
+        )
         for row_start in range(0, len(results), 3):
             cols = st.columns(3, gap="small")
-            for col, s in zip(cols, results[row_start : row_start + 3]):
-                img = s.get("image") or imgs.get(s.get("url", ""), "")
-                col.markdown(_result_card(s, img), unsafe_allow_html=True)
+            for col, s, ph in zip(
+                cols,
+                results[row_start : row_start + 3],
+                photos[row_start : row_start + 3],
+            ):
+                col.markdown(_result_card(s, ph), unsafe_allow_html=True)
+        st.caption(
+            "Photos are illustrative, matched to each article's topic: public-domain "
+            "and CC0 images from [Wikimedia Commons](https://commons.wikimedia.org) "
+            "(National Cancer Institute, NIH, FDA, U.S. Air Force and others). Hover "
+            "a photo for its credit."
+        )

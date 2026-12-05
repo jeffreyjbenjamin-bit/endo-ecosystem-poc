@@ -37,11 +37,25 @@ def test_users_seeded_from_mailing_list_as_admins_once(dbs):
     assert {u["email"] for u in users} == {"jeff@example.com", "ann@example.com"}
     assert {u["user_type"] for u in users} == {"Admin"}
     assert all(u["source"] == "mailing list" and u["active"] for u in users)
-    # deleting everyone does not re-seed
-    for u in users:
-        U.delete_user(u["id"], dbs["db_path"])
+    # deleting users does not re-seed; the last active Admin can't be removed
+    U.delete_user(users[0]["id"], dbs["db_path"])
+    with pytest.raises(U.UserError):
+        U.delete_user(users[1]["id"], dbs["db_path"])
+    with pytest.raises(U.UserError):
+        U.set_user_type(users[1]["id"], "Patient", dbs["db_path"])
     assert U.ensure_users(**dbs) == 0
-    assert U.list_users(dbs["db_path"]) == []
+    assert [u["id"] for u in U.list_users(dbs["db_path"])] == [users[1]["id"]]
+
+
+def test_set_user_type(dbs):
+    U.ensure_users(**dbs)
+    uid = U.add_user("Dr Lee", "lee@clinic.org", "Physician", db_path=dbs["db_path"])
+    U.set_user_type(uid, "Admin", dbs["db_path"])
+    U.set_user_type(uid, "Researcher", dbs["db_path"])
+    lee = next(u for u in U.list_users(dbs["db_path"]) if u["id"] == uid)
+    assert lee["user_type"] == "Researcher"
+    with pytest.raises(U.UserError):
+        U.set_user_type(uid, "Doctor", dbs["db_path"])
 
 
 def test_add_update_validate_and_import(dbs):

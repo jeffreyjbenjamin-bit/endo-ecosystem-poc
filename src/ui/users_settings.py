@@ -18,6 +18,7 @@ from src.common.users import (
     ensure_users,
     import_mailing_list,
     list_users,
+    set_user_type,
     update_user,
 )
 
@@ -45,8 +46,11 @@ def _save_changes(df: pd.DataFrame, original: pd.DataFrame) -> None:
     for _, row in df.iterrows():
         uid = int(row["id"])
         if bool(row.get("delete")):
-            delete_user(uid)
-            n_del += 1
+            try:
+                delete_user(uid)
+                n_del += 1
+            except UserError as exc:
+                errors.append(f"{row['email']}: {exc}")
             continue
         before = orig.loc[uid]
         if any(row[c] != before[c] for c in ("name", "email", "user_type", "active")):
@@ -133,6 +137,7 @@ def render_users() -> None:
     if not users:
         st.info("No users yet. Add one above.")
         return
+    _render_change_type(users)
     type_filter = st.pills(
         "Show",
         USER_TYPES,
@@ -213,6 +218,64 @@ def render_users() -> None:
 
     _render_view_as(users)
     _render_password_links(users)
+
+
+def _change_type(uid: int, label: str) -> None:
+    new_type = st.session_state.get("users_type_new")
+    try:
+        set_user_type(uid, new_type)
+        st.session_state["users_flash"] = f"{label} is now {new_type}."
+    except UserError as exc:
+        st.session_state["users_type_err"] = str(exc)
+    _reset_editor()
+
+
+def _render_change_type(users) -> None:
+    """Pick a user and a new user type from dropdowns; applies straight away."""
+    from src.ui.login import real_user
+
+    by_id = {u["id"]: u for u in users}
+    with st.container(border=True):
+        st.markdown("**🔁 Change a user's type**")
+        c1, c2, c3 = st.columns([2.4, 1.2, 0.9], vertical_alignment="bottom")
+        uid = c1.selectbox(
+            "User",
+            list(by_id),
+            key="users_type_user",
+            format_func=lambda i: (
+                f"{by_id[i]['name']} · {by_id[i]['email']} · {by_id[i]['user_type']}"
+                + ("" if by_id[i]["active"] else " (inactive)")
+            ),
+        )
+        cur = by_id[uid]["user_type"]
+        if st.session_state.get("users_type_for") != uid:
+            # Start the type dropdown at the picked user's current type
+            st.session_state["users_type_for"] = uid
+            st.session_state["users_type_new"] = cur
+        new_type = c2.selectbox("New user type", USER_TYPES, key="users_type_new")
+        c3.button(
+            "Change type",
+            key="users_type_btn",
+            type="primary",
+            disabled=new_type == cur,
+            on_click=_change_type,
+            args=(uid, by_id[uid]["name"]),
+            use_container_width=True,
+        )
+        me = real_user() or {}
+        if new_type != cur and by_id[uid]["email"] == me.get("email"):
+            st.warning(
+                "This is you. If you stop being an Admin you'll lose Settings and "
+                "every page except Home and Clinical Trials."
+            )
+        err = st.session_state.pop("users_type_err", None)
+        if err:
+            st.error(err)
+        st.caption(
+            "Admins see every feature; other types see Home and Clinical Trials. "
+            "The change applies on the user's next click. You can also change "
+            "types in the table below and press Save changes."
+        )
 
 
 def _render_view_as(users) -> None:

@@ -210,6 +210,8 @@ def test_get_user_and_admin_rule(db):
         db["uid"], "Jane Smith", "jane@example.com", "Admin", True, db["path"]
     )
     assert A.get_user(db["uid"], db["path"]).user_type == "Admin"
+    # another Admin, so Jane can be made inactive and deleted
+    U.add_user("Other Admin", "other@example.com", "Admin", db_path=db["path"])
     U.update_user(
         db["uid"], "Jane Smith", "jane@example.com", "Admin", False, db["path"]
     )

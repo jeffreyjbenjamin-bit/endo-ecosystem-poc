@@ -183,6 +183,46 @@ def add_user(
         conn.close()
 
 
+def _active_admin_ids(conn: sqlite3.Connection) -> set:
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM users WHERE user_type='Admin' AND active=1"
+        )
+    }
+
+
+def _check_admin_left(
+    conn: sqlite3.Connection, user_id: int, stays_admin: bool
+) -> None:
+    """Refuse a change that would leave no active Admin (nobody could reach
+    Settings to undo it)."""
+    admins = _active_admin_ids(conn)
+    if user_id in admins and not stays_admin and len(admins) == 1:
+        raise UserError(
+            "This is the only active Admin. Make someone else an Admin first."
+        )
+
+
+def set_user_type(user_id: int, user_type: str, db_path: Optional[str] = None) -> None:
+    """Change only a user's type."""
+    if user_type not in USER_TYPES:
+        raise UserError(f"User type must be one of: {', '.join(USER_TYPES)}.")
+    conn = _connect(db_path)
+    try:
+        row = conn.execute("SELECT active FROM users WHERE id=?", (user_id,)).fetchone()
+        if row is None:
+            raise UserError("That user no longer exists.")
+        _check_admin_left(conn, user_id, user_type == "Admin" and bool(row[0]))
+        conn.execute(
+            "UPDATE users SET user_type=?, updated_ts=? WHERE id=?",
+            (user_type, _now(), user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def update_user(
     user_id: int,
     name: str,
@@ -194,6 +234,7 @@ def update_user(
     name, email = _validate(name, email, user_type)
     conn = _connect(db_path)
     try:
+        _check_admin_left(conn, user_id, user_type == "Admin" and bool(active))
         conn.execute(
             "UPDATE users SET name=?, email=?, user_type=?, active=?, updated_ts=? "
             "WHERE id=?",
@@ -209,6 +250,7 @@ def update_user(
 def delete_user(user_id: int, db_path: Optional[str] = None) -> None:
     conn = _connect(db_path)
     try:
+        _check_admin_left(conn, user_id, stays_admin=False)
         conn.execute("DELETE FROM users WHERE id=?", (user_id,))
         conn.execute("DELETE FROM password_tokens WHERE user_id=?", (user_id,))
         conn.commit()
